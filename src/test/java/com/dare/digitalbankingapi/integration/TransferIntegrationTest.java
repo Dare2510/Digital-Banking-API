@@ -35,6 +35,8 @@ import tools.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.util.List;
 
+import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.is;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -243,7 +245,7 @@ public class TransferIntegrationTest {
 	@Test
 	public void viewTransferDetails_whenTransferIsFoundButUserIsNotOwner_returnsNotFound() throws Exception {
 
-		//Logged user - not owner
+		//Logged-in user - not owner
 		CustomerUserRequest loggedInUser = new CustomerUserRequest("someEmail@email.com", PASSWORD);
 		Long loggedInUserId = createUserAndGetId(loggedInUser);
 		//From User
@@ -279,9 +281,92 @@ public class TransferIntegrationTest {
 						.value("Transfer with id " + transferId + " not found"));
 	}
 
+	@Test
+	public void viewTransferByAccountId_whenTransferAreFound_returnsListOfTransferResponses() throws Exception {
+
+		//Logged-in User
+		CustomerUserRequest loggedInUser = new CustomerUserRequest(EMAIL, PASSWORD);
+		Long loggedInUserId = createUserAndGetId(loggedInUser);
+
+		UserProfileRequest profileRequest = returnProfileRequest();
+		createProfile(profileRequest, loggedInUserId);
+
+		//To User
+		CustomerUserRequest toUser = new CustomerUserRequest("toUserMail@mail.com", PASSWORD);
+		Long toUserId = createUserAndGetId(toUser);
+
+		createProfile(profileRequest, toUserId);
+
+		//create Accounts
+
+		AccountRequest accountRequest = new AccountRequest(Currency.EUR);
+		Long fromAccountId = createAccountAndGetId(loggedInUserId, accountRequest);
+		Long toAccountId = createAccountAndGetId(toUserId, accountRequest);
+
+		depositToAccount(new TransactionRequest(fromAccountId, BigDecimal.valueOf(1000)));
+
+		TransferRequest firstTransferRequest =
+				new TransferRequest(fromAccountId, toAccountId, BigDecimal.valueOf(100), "firstReference");
+		TransferRequest secondTransferRequest =
+				new TransferRequest(fromAccountId, toAccountId, BigDecimal.valueOf(200), "secondReference");
+		TransferRequest thirdTransferRequest =
+				new TransferRequest(fromAccountId, toAccountId, BigDecimal.valueOf(300), "thirdReference");
+		TransferRequest fourthTransferRequest =
+				new TransferRequest(fromAccountId, toAccountId, BigDecimal.valueOf(400), "fourthReference");
+
+		Long firstTransferId = createTransferAndGetId(firstTransferRequest, loggedInUserId);
+		Long secondTransferId = createTransferAndGetId(secondTransferRequest, loggedInUserId);
+		Long thirdTransferId = createTransferAndGetId(thirdTransferRequest, loggedInUserId);
+		Long fourthTransferId = createTransferAndGetId(fourthTransferRequest, loggedInUserId);
+
+		mockMvc.perform(get("/api/customer/transfers/all/" + fromAccountId)
+						.with(customerAuth(loggedInUserId)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[*].fromAccountId", everyItem(is(fromAccountId.intValue()))))
+				.andExpect(jsonPath("$[*].toAccountId", everyItem(is(toAccountId.intValue()))))
+				.andExpect(jsonPath("$.[0].transferId").value(fourthTransferId))
+				.andExpect(jsonPath("$.[1].transferId").value(thirdTransferId))
+				.andExpect(jsonPath("$.[2].transferId").value(secondTransferId))
+				.andExpect(jsonPath("$.[3].transferId").value(firstTransferId))
+				.andExpect(jsonPath("$.[0].amount").value(fourthTransferRequest.getAmount().doubleValue()))
+				.andExpect(jsonPath("$.[1].amount").value(thirdTransferRequest.getAmount().doubleValue()))
+				.andExpect(jsonPath("$.[2].amount").value(secondTransferRequest.getAmount().doubleValue()))
+				.andExpect(jsonPath("$.[3].amount").value(firstTransferRequest.getAmount().doubleValue()))
+				.andExpect(jsonPath("$.[0].reference").value(fourthTransferRequest.getReference()))
+				.andExpect(jsonPath("$.[1].reference").value(thirdTransferRequest.getReference()))
+				.andExpect(jsonPath("$.[2].reference").value(secondTransferRequest.getReference()))
+				.andExpect(jsonPath("$.[3].reference").value(firstTransferRequest.getReference()));
 
 
-	//Helper
+	}
+
+	@Test
+	public void viewTransferByAccountId_whenNoTransferAreFound_returnsEmptyListOfTransferResponses() throws Exception {
+
+		//Logged-in User
+		CustomerUserRequest loggedInUser = new CustomerUserRequest(EMAIL, PASSWORD);
+		Long loggedInUserId = createUserAndGetId(loggedInUser);
+
+		UserProfileRequest profileRequest = returnProfileRequest();
+		createProfile(profileRequest, loggedInUserId);
+
+		AccountRequest accountRequest = new AccountRequest(Currency.EUR);
+		Long fromAccountId = createAccountAndGetId(loggedInUserId, accountRequest);
+
+		//No Transfers - empty List
+
+		mockMvc.perform(get("/api/customer/transfers/all/" + fromAccountId)
+						.with(customerAuth(loggedInUserId)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.size()").value(0))
+				.andExpect(jsonPath("$[0]").doesNotExist());
+
+	}
+
+
+
+
+		//Helper
 
 	private UserProfileRequest returnProfileRequest() {
 		return new UserProfileRequest(
@@ -369,25 +454,5 @@ public class TransferIntegrationTest {
 				.andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 
 		return ((Number) JsonPath.read(response, "$.transferId")).longValue();
-	}
-
-	private Long depositToAccountAndGetId(TransactionRequest transactionRequest) throws Exception {
-		String response = mockMvc.perform(post("/api/staff/accounts/deposits")
-						.with(adminAuth())
-						.contentType(MediaType.APPLICATION_JSON)
-						.content(objectMapper.writeValueAsString(transactionRequest)))
-				.andExpect(status().isOk())
-				.andReturn().getResponse().getContentAsString();
-
-		return ((Number) JsonPath.read(response, "$.id")).longValue();
-
-	}
-
-	private void withdrawFromAccount(Long userId, Long accountId,TransactionRequest transactionRequest) throws Exception {
-		mockMvc.perform(post("/api/customer/accounts/withdrawals")
-						.with(customerAuth(userId))
-						.contentType(MediaType.APPLICATION_JSON)
-						.content(objectMapper.writeValueAsString(transactionRequest)))
-				.andExpect(status().isOk());
 	}
 }
