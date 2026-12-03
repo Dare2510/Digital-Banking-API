@@ -128,6 +128,79 @@ public class TransferIntegrationTest {
 
 	}
 
+	@Test
+	public void createTransferBetweenAccountsWhenBalanceIsInsufficient_returnsBadRequest() throws Exception {
+		//From User
+		CustomerUserRequest loggedInUser = new CustomerUserRequest(EMAIL, PASSWORD);
+		Long loggedInUserId = createUserAndGetId(loggedInUser);
+
+		UserProfileRequest profileRequest = returnProfileRequest();
+		createProfile(profileRequest, loggedInUserId);
+
+		//To User
+		CustomerUserRequest toUser = new CustomerUserRequest("toUserMail@mail.com", PASSWORD);
+		Long toUserId = createUserAndGetId(toUser);
+
+		createProfile(profileRequest, toUserId);
+		//create Accounts
+
+		AccountRequest accountRequest = new AccountRequest(Currency.EUR);
+		Long fromAccountId = createAccountAndGetId(loggedInUserId, accountRequest);
+		Long toAccountId = createAccountAndGetId(toUserId, accountRequest);
+
+		//Insufficient deposit
+		depositToAccount(new TransactionRequest(fromAccountId, BigDecimal.valueOf(100)));
+
+		TransferRequest transferRequest =
+				new TransferRequest(fromAccountId, toAccountId, BigDecimal.valueOf(500),"reference");
+
+		mockMvc.perform(post("/api/customer/transfers")
+				.with(customerAuth(loggedInUserId))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(transferRequest)))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.message")
+						.value("Account has insufficient balance for the requested transfer"));
+
+	}
+
+	@Test
+	public void createTransferBetweenAccountsWhenCurrencyIsDifferent_returnsBadRequest() throws Exception {
+		//From User
+		CustomerUserRequest loggedInUser = new CustomerUserRequest(EMAIL, PASSWORD);
+		Long loggedInUserId = createUserAndGetId(loggedInUser);
+
+		UserProfileRequest profileRequest = returnProfileRequest();
+		createProfile(profileRequest, loggedInUserId);
+
+		//To User
+		CustomerUserRequest toUser = new CustomerUserRequest("toUserMail@mail.com", PASSWORD);
+		Long toUserId = createUserAndGetId(toUser);
+
+		createProfile(profileRequest, toUserId);
+
+		//create Accounts with different currencies
+
+		AccountRequest accountRequest = new AccountRequest(Currency.EUR);
+		AccountRequest secondAccountRequest = new AccountRequest(Currency.USD);
+		Long fromAccountId = createAccountAndGetId(loggedInUserId, accountRequest);
+		Long toAccountId = createAccountAndGetId(toUserId, secondAccountRequest);
+
+		depositToAccount(new TransactionRequest(fromAccountId, BigDecimal.valueOf(500)));
+
+		TransferRequest transferRequest =
+				new TransferRequest(fromAccountId, toAccountId, BigDecimal.valueOf(100),"reference");
+
+		mockMvc.perform(post("/api/customer/transfers")
+						.with(customerAuth(loggedInUserId))
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsString(transferRequest)))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.message")
+						.value("Can not transfer, currencies are not equal"));
+
+	}
+
 	//Helper
 
 	private UserProfileRequest returnProfileRequest() {
