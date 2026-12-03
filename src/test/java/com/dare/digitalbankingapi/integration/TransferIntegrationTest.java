@@ -36,6 +36,7 @@ import java.math.BigDecimal;
 import java.util.List;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -201,6 +202,85 @@ public class TransferIntegrationTest {
 
 	}
 
+	@Test
+	public void viewTransferDetails_whenTransferIsFoundAndUserIsOwner_returnsDetails() throws Exception {
+		//From User
+		CustomerUserRequest loggedInUser = new CustomerUserRequest(EMAIL, PASSWORD);
+		Long loggedInUserId = createUserAndGetId(loggedInUser);
+
+		UserProfileRequest profileRequest = returnProfileRequest();
+		createProfile(profileRequest, loggedInUserId);
+
+		//To User
+		CustomerUserRequest toUser = new CustomerUserRequest("toUserMail@mail.com", PASSWORD);
+		Long toUserId = createUserAndGetId(toUser);
+
+		createProfile(profileRequest, toUserId);
+
+		//create Accounts
+
+		AccountRequest accountRequest = new AccountRequest(Currency.EUR);
+		Long fromAccountId = createAccountAndGetId(loggedInUserId, accountRequest);
+		Long toAccountId = createAccountAndGetId(toUserId, accountRequest);
+
+		depositToAccount(new TransactionRequest(fromAccountId, BigDecimal.valueOf(500)));
+
+		TransferRequest transferRequest =
+				new TransferRequest(fromAccountId, toAccountId, BigDecimal.valueOf(100),"reference");
+
+		Long transferId = createTransferAndGetId(transferRequest, loggedInUserId);
+
+		mockMvc.perform(get("/api/customer/transfers/" + transferId)
+						.with(customerAuth(loggedInUserId)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.fromAccountId").value(fromAccountId))
+				.andExpect(jsonPath("$.toAccountId").value(toAccountId))
+				.andExpect(jsonPath("$.transferId").value(transferId))
+				.andExpect(jsonPath("$.amount").value(100))
+				.andExpect(jsonPath("$.reference").value("reference"));
+	}
+
+	@Test
+	public void viewTransferDetails_whenTransferIsFoundButUserIsNotOwner_returnsNotFound() throws Exception {
+
+		//Logged user - not owner
+		CustomerUserRequest loggedInUser = new CustomerUserRequest("someEmail@email.com", PASSWORD);
+		Long loggedInUserId = createUserAndGetId(loggedInUser);
+		//From User
+		CustomerUserRequest fromUser = new CustomerUserRequest(EMAIL, PASSWORD);
+		Long fromUserId = createUserAndGetId(fromUser);
+
+		UserProfileRequest profileRequest = returnProfileRequest();
+		createProfile(profileRequest, fromUserId);
+
+		//To User
+		CustomerUserRequest toUser = new CustomerUserRequest("toUserMail@mail.com", PASSWORD);
+		Long toUserId = createUserAndGetId(toUser);
+
+		createProfile(profileRequest, toUserId);
+
+		//create Accounts
+
+		AccountRequest accountRequest = new AccountRequest(Currency.EUR);
+		Long fromAccountId = createAccountAndGetId(fromUserId, accountRequest);
+		Long toAccountId = createAccountAndGetId(toUserId, accountRequest);
+
+		depositToAccount(new TransactionRequest(fromAccountId, BigDecimal.valueOf(500)));
+
+		TransferRequest transferRequest =
+				new TransferRequest(fromAccountId, toAccountId, BigDecimal.valueOf(100),"reference");
+
+		Long transferId = createTransferAndGetId(transferRequest, fromUserId);
+
+		mockMvc.perform(get("/api/customer/transfers/" + transferId)
+						.with(customerAuth(loggedInUserId)))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.message")
+						.value("Transfer with id " + transferId + " not found"));
+	}
+
+
+
 	//Helper
 
 	private UserProfileRequest returnProfileRequest() {
@@ -278,6 +358,17 @@ public class TransferIntegrationTest {
 						.contentType(MediaType.APPLICATION_JSON)
 						.content(objectMapper.writeValueAsString(transactionRequest)))
 				.andExpect(status().isOk());
+	}
+
+	private Long createTransferAndGetId(TransferRequest transferRequest, Long userId) throws Exception {
+
+		String response = mockMvc.perform(post("/api/customer/transfers")
+						.with(customerAuth(userId))
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsString(transferRequest)))
+				.andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+		return ((Number) JsonPath.read(response, "$.transferId")).longValue();
 	}
 
 	private Long depositToAccountAndGetId(TransactionRequest transactionRequest) throws Exception {
