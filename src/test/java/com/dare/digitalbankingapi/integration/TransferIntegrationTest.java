@@ -363,8 +363,18 @@ public class TransferIntegrationTest {
 
 	}
 
-
-
+	@Test
+	public void getPageOfTransfers_withPageableDefault_returnsIsOK() throws Exception {
+		mockMvc.perform(get("/api/staff/transfers")
+						.with(adminAuth())
+						.param("page", "0")
+						.param("size", "20")
+						.param("sort", "createdAt")
+						.param("direction", "ASC"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.content").isArray())
+				.andExpect(jsonPath("$.size").value(20));
+	}
 
 		//Helper
 
